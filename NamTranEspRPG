@@ -1,0 +1,256 @@
+-- STREET LIFE | PLAYER LONG VIEW (MAX INFINITE RANGE)
+-- NAM TRAN DRAGGABLE BUTTON (ON = RED, OFF = BLACK)
+-- NAME + DISTANCE + RPG STATUS ESP
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+
+local LP = Players.LocalPlayer
+local PG = LP:WaitForChild("PlayerGui")
+
+local old = PG:FindFirstChild("PlayerLongView")
+if old then old:Destroy() end
+
+local enabled = false
+local tags = {}
+local connections = {}
+local hadRPGHistory = {}
+
+local ColorRPG = Color3.fromRGB(170, 0, 255)      -- Màu tím: Đang cầm RPG hoặc có trong kho đồ
+local ColorPutAway = Color3.fromRGB(255, 140, 0)   -- Màu cam: Không còn RPG (đã cất kho/mất)
+local ColorDefault = Color3.fromRGB(255, 255, 255) -- Màu trắng: Chưa từng có RPG
+
+local ButtonOnColor = Color3.fromRGB(200, 30, 30)  -- Màu đỏ khi nút BẬT
+local ButtonOffColor = Color3.new(0, 0, 0)         -- Màu đen khi nút TẮT
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "PlayerLongView"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 999
+gui.Parent = PG
+
+-- NAM TRAN BUTTON
+local button = Instance.new("TextButton")
+button.Size = UDim2.fromOffset(62, 62)
+button.Position = UDim2.new(0.12, 0, 0.48, 0)
+button.BackgroundColor3 = ButtonOffColor
+button.BackgroundTransparency = 0
+button.BorderSizePixel = 0
+button.Text = "NAM\nTRAN"
+button.TextColor3 = Color3.new(1, 1, 1)
+button.TextSize = 13
+button.Font = Enum.Font.Gotham
+button.LineHeight = 1.15
+button.TextStrokeColor3 = Color3.new(0, 0, 0)
+button.TextStrokeTransparency = 0.5
+button.AutoButtonColor = false
+button.Parent = gui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(1, 0)
+corner.Parent = button
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(255, 255, 255)
+stroke.Thickness = 1.5
+stroke.Parent = button
+
+-- DRAG + TAP
+local activeInput
+local dragStart
+local startPosition
+local moved = false
+
+button.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch
+    or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        activeInput = input
+        dragStart = input.Position
+        startPosition = button.Position
+        moved = false
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if not activeInput then return end
+
+    local isTouch = activeInput.UserInputType == Enum.UserInputType.Touch
+    local isMouse = activeInput.UserInputType == Enum.UserInputType.MouseButton1
+
+    if (isTouch and input == activeInput)
+    or (isMouse and input.UserInputType == Enum.UserInputType.MouseMovement) then
+        local delta = input.Position - dragStart
+
+        if math.abs(delta.X) > 5 or math.abs(delta.Y) > 5 then
+            moved = true
+        end
+
+        if moved then
+            button.Position = UDim2.new(
+                startPosition.X.Scale,
+                startPosition.X.Offset + delta.X,
+                startPosition.Y.Scale,
+                startPosition.Y.Offset + delta.Y
+            )
+        end
+    end
+end)
+
+-- KIỂM TRA TRẠNG THÁI RPG (CẦM TRÊN TAY HOẶC CÓ TRONG KHO ĐỒ/BALO)
+local function hasRPG(plr)
+    if not plr then return false end
+
+    local char = plr.Character
+    if char then
+        for _, item in ipairs(char:GetChildren()) do
+            if item:IsA("Tool") and string.find(string.lower(item.Name), "rpg") then
+                return true
+            end
+        end
+    end
+
+    local backpack = plr:FindFirstChild("Backpack")
+    if backpack then
+        for _, item in ipairs(backpack:GetChildren()) do
+            if item:IsA("Tool") and string.find(string.lower(item.Name), "rpg") then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+local function removeTags()
+    for plr, tag in pairs(tags) do
+        tag:Destroy()
+        tags[plr] = nil
+    end
+end
+
+local function createTag(plr)
+    if plr == LP or tags[plr] then return end
+
+    local bill = Instance.new("BillboardGui")
+    bill.Name = "PlayerDistance"
+    bill.Size = UDim2.fromOffset(260, 50)
+    bill.StudsOffset = Vector3.new(0, 3.2, 0)
+    bill.AlwaysOnTop = true
+    bill.MaxDistance = math.huge
+    bill.Enabled = false
+    bill.Parent = PG
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.fromScale(1, 1)
+    label.BackgroundTransparency = 1
+    label.TextColor3 = ColorDefault
+    label.TextStrokeTransparency = 0
+    label.TextSize = 14
+    label.Font = Enum.Font.GothamBold
+    label.Parent = bill
+
+    tags[plr] = bill
+
+    task.spawn(function()
+        while enabled and bill.Parent do
+            local currentChar = plr.Character
+            local targetPart = currentChar and (
+                currentChar:FindFirstChild("Head")
+                or currentChar:FindFirstChild("HumanoidRootPart")
+                or currentChar.PrimaryPart
+            )
+            local root = currentChar and (currentChar:FindFirstChild("HumanoidRootPart") or targetPart)
+
+            local myChar = LP.Character
+            local myRoot = myChar and (myChar:FindFirstChild("HumanoidRootPart") or myChar.PrimaryPart)
+
+            if myRoot and root and targetPart then
+                bill.Adornee = targetPart
+                bill.Enabled = true
+
+                bill.StudsOffset = (targetPart.Name == "Head") and Vector3.new(0, 3.2, 0) or Vector3.new(0, 4.8, 0)
+
+                local distance = math.floor((myRoot.Position - root.Position).Magnitude)
+                local baseText = plr.Name .. " | " .. distance .. " m"
+
+                if hasRPG(plr) then
+                    hadRPGHistory[plr] = true
+                    label.TextColor3 = ColorRPG
+                    label.Text = baseText .. "\nCon Của Bố Nam Trần Đã Cầm RPG"
+                elseif hadRPGHistory[plr] then
+                    label.TextColor3 = ColorPutAway
+                    label.Text = baseText .. "\nCon Của Bố Nam Trần Đã Cất RPG"
+                else
+                    label.TextColor3 = ColorDefault
+                    label.Text = baseText
+                end
+            else
+                bill.Enabled = false
+            end
+
+            task.wait(0.3)
+        end
+    end)
+end
+
+local function setEnabled(state)
+    enabled = state
+
+    button.Text = "NAM\nTRAN"
+    button.BackgroundColor3 = enabled and ButtonOnColor or ButtonOffColor
+
+    if enabled then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            createTag(plr)
+        end
+    else
+        removeTags()
+    end
+end
+
+local function onPlayerAdded(plr)
+    if plr == LP then return end
+
+    connections[plr] = plr.CharacterAdded:Connect(function()
+        hadRPGHistory[plr] = false
+
+        if enabled and not tags[plr] then
+            task.wait(0.5)
+            createTag(plr)
+        end
+    end)
+
+    if enabled then
+        createTag(plr)
+    end
+end
+
+for _, plr in ipairs(Players:GetPlayers()) do
+    onPlayerAdded(plr)
+end
+
+Players.PlayerAdded:Connect(onPlayerAdded)
+
+Players.PlayerRemoving:Connect(function(plr)
+    hadRPGHistory[plr] = nil
+
+    if tags[plr] then
+        tags[plr]:Destroy()
+        tags[plr] = nil
+    end
+
+    if connections[plr] then
+        connections[plr]:Disconnect()
+        connections[plr] = nil
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if activeInput == input then
+        if not moved then
+            setEnabled(not enabled)
+        end
+
+        activeInput = nil
+    end
+end)
